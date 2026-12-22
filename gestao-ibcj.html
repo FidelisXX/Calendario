@@ -159,6 +159,8 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--g100);color:va
 .huser-txt .hdr-s{font-size:12px;font-weight:600;color:#fff;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .huser-txt #hdr-role-badge{margin-left:0!important;margin-top:2px}
 .btn-hoje{margin-left:4px}
+.btn-bday{gap:6px}
+.bday-cnt{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--gold);color:#1a2744;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center}
 .igreja-sel option{color:#111}
 
 /* ── TOOLBAR ── */
@@ -747,7 +749,8 @@ body{overflow-x:hidden}
   .mob-tab-strip{display:flex}
   .bday-bar{padding:8px 14px}
   .bday-lista{padding:4px 14px 12px}
-  .btn-hoje{padding:5px 9px}
+  .btn-hoje,.btn-bday{padding:5px 9px}
+  .bday-rot{display:none}   /* no celular o botão fica só com o bolo + número */
 }
 </style>
 <script>
@@ -1017,6 +1020,8 @@ try {
       <div class="yr-num" id="yr-disp">2026</div>
       <button class="yr-btn" onclick="chYear(1)">&#8250;</button>
       <button class="btn btn-out btn-sm btn-hoje" onclick="irParaHoje()" title="Voltar para o mês atual">Hoje</button>
+      <!-- Reabre o aviso de aniversariantes (pastor/secretaria/admin); exibido por atualizarBotaoBday -->
+      <button class="btn btn-out btn-sm btn-bday" id="btn-bday" style="display:none" onclick="mostrarAniversariantes()" title="Ver os aniversariantes da semana">&#127874;<span class="bday-rot"> Aniversariantes</span><span class="bday-cnt" id="bday-cnt"></span></button>
     </div>
     <div class="toolbar-r">
       <div class="vt">
@@ -5084,10 +5089,9 @@ async function promoverAMembro() {
 }
 
 // ─── ANIVERSARIANTES ─────────────────────────────────────────
-async function checkWeekBirthdays() {
-  if (!hasRole('pastor','secretaria','admin')) return;
-  if (!_membros.length) await loadMembros();
-
+// Aniversariantes da semana (seg–dom). Cada membro volta com _bd = a data do
+// aniversário DENTRO da semana: na virada do ano (ex.: 28/12 a 03/01) janeiro cai no ano seguinte.
+function aniversariantesDaSemana() {
   const today = new Date();
   const dow = today.getDay(); // 0=Dom
   const monday = new Date(today);
@@ -5097,16 +5101,25 @@ async function checkWeekBirthdays() {
   sunday.setDate(monday.getDate() + 6);
   sunday.setHours(23,59,59,999);
 
-  const yr = today.getFullYear();
-  const weekBirthdays = _membros.filter(m => {
-    if (!m.data_nascimento) return false;
-    const parts = m.data_nascimento.split('-').map(Number);
-    const bday = new Date(yr, parts[1] - 1, parts[2]);
-    return bday >= monday && bday <= sunday;
-  }).sort((a, b) => {
-    const pa = a.data_nascimento.split('-'), pb = b.data_nascimento.split('-');
-    return (Number(pa[1])*100 + Number(pa[2])) - (Number(pb[1])*100 + Number(pb[2]));
+  const anos = [...new Set([monday.getFullYear(), sunday.getFullYear()])];
+  const members = [];
+  _membros.forEach(m => {
+    if (!m.data_nascimento) return;
+    const p = m.data_nascimento.split('-').map(Number);
+    const bd = anos.map(a => new Date(a, p[1] - 1, p[2])).find(d => d >= monday && d <= sunday);
+    if (bd) members.push({ ...m, _bd: bd });
   });
+  members.sort((a, b) => a._bd - b._bd);
+  return { members, monday, sunday };
+}
+let _bdaySemana = null;   // último cálculo, usado pelo botão "Aniversariantes" da barra
+
+async function checkWeekBirthdays() {
+  if (!hasRole('pastor','secretaria','admin')) return;
+  if (!_membros.length) await loadMembros();
+
+  const { members: weekBirthdays, monday, sunday } = _bdaySemana = aniversariantesDaSemana();
+  atualizarBotaoBday();
 
   if (!weekBirthdays.length) return;
 
@@ -5126,14 +5139,10 @@ function showBirthdayBanner(members, monday, sunday) {
   const chaveOculta = 'ibcj_bday_oculto_' + monday.toISOString().slice(0,10);
   if (localStorage.getItem(chaveOculta)) { banner.style.display = 'none'; return; }
   const fmt = d => d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
-  const yr = new Date().getFullYear();
   const hoje = new Date(); hoje.setHours(0,0,0,0);
   const DAYS = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
   const curto = nome => { const p = String(nome || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length-1][0] + '.' : p[0]; };
-  const itens = members.map(m => {
-    const p = m.data_nascimento.split('-').map(Number);
-    return { nome: m.nome, bd: new Date(yr, p[1]-1, p[2]) };
-  });
+  const itens = members.map(m => ({ nome: m.nome, bd: m._bd }));
   // Chips: os próximos (hoje em diante); se a semana já passou, os da semana
   const proximos = itens.filter(i => i.bd >= hoje);
   const base = proximos.length ? proximos : itens;
@@ -5159,8 +5168,41 @@ function toggleBdayLista(btn) {
   btn.setAttribute('aria-expanded', aberta);
 }
 function ocultarBday(chave) {
-  localStorage.setItem(chave, '1');
+  if (chave) localStorage.setItem(chave, '1');
   document.getElementById('birthday-banner').style.display = 'none';
+}
+
+// Botão "Aniversariantes" da barra: mostra a contagem da semana e reabre o aviso
+function atualizarBotaoBday() {
+  const btn = document.getElementById('btn-bday');
+  if (!btn || !_bdaySemana) return;
+  const n = _bdaySemana.members.length;
+  btn.style.display = '';
+  const cnt = document.getElementById('bday-cnt');
+  cnt.textContent = n;
+  cnt.style.display = n ? '' : 'none';
+  btn.setAttribute('aria-label', 'Aniversariantes da semana: ' + n);
+}
+function mostrarAniversariantes() {
+  if (!_bdaySemana) return;
+  const { members, monday, sunday } = _bdaySemana;
+  const banner = document.getElementById('birthday-banner');
+  if (!members.length) {
+    const fmt = d => d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+    banner.innerHTML = '<div class="bday-bar">'
+      + '<span class="bday-ic" aria-hidden="true">🎂</span>'
+      + '<span class="bday-txt">Nenhum aniversariante esta semana · ' + fmt(monday) + ' a ' + fmt(sunday) + '</span>'
+      + '<button class="bday-x" style="margin-left:auto" onclick="ocultarBday()" aria-label="Fechar">&times;</button>'
+      + '</div>';
+    banner.style.display = 'block';
+  } else {
+    // Desfaz o "ocultar até a próxima semana" e já abre a lista completa
+    localStorage.removeItem('ibcj_bday_oculto_' + monday.toISOString().slice(0,10));
+    showBirthdayBanner(members, monday, sunday);
+    const link = banner.querySelector('.bday-link');
+    if (link) toggleBdayLista(link);
+  }
+  banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 async function sendBirthdayEmail(members, monday, sunday) {
@@ -5169,7 +5211,6 @@ async function sendBirthdayEmail(members, monday, sunday) {
   const recipients = (perfis || []).filter(p => p.role !== 'secretaria' || p.igreja_id === S.igrejaId);
   if (!recipients.length) return;
 
-  const yr = new Date().getFullYear();
   const fmtLong = d => d.toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
   const fmt2 = d => d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
   const DAYS = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
@@ -5177,7 +5218,7 @@ async function sendBirthdayEmail(members, monday, sunday) {
 
   const birthday_list = members.map(m => {
     const p = m.data_nascimento.split('-').map(Number);
-    const bd = new Date(yr, p[1]-1, p[2]);
+    const bd = m._bd;
     const label = DAYS[bd.getDay()]+', '+String(p[2]).padStart(2,'0')+'/'+String(p[1]).padStart(2,'0');
     return '• ' + m.nome + '   —   ' + label;
   }).join('\n');
@@ -5202,25 +5243,8 @@ async function adminSendBirthdayEmail(btn) {
 
   if (!_membros.length) await loadMembros();
 
-  const today = new Date();
-  const dow = today.getDay();
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - (dow === 0 ? 6 : dow - 1));
-  monday.setHours(0,0,0,0);
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  sunday.setHours(23,59,59,999);
-
-  const yr = today.getFullYear();
-  const weekBirthdays = _membros.filter(m => {
-    if (!m.data_nascimento) return false;
-    const p = m.data_nascimento.split('-').map(Number);
-    const bd = new Date(yr, p[1]-1, p[2]);
-    return bd >= monday && bd <= sunday;
-  }).sort((a,b) => {
-    const pa = a.data_nascimento.split('-'), pb = b.data_nascimento.split('-');
-    return (Number(pa[1])*100+Number(pa[2]))-(Number(pb[1])*100+Number(pb[2]));
-  });
+  const { members: weekBirthdays, monday, sunday } = _bdaySemana = aniversariantesDaSemana();
+  atualizarBotaoBday();
 
   if (!weekBirthdays.length) {
     btn.textContent = orig;
