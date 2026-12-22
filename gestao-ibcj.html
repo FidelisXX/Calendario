@@ -931,6 +931,7 @@ try {
       </select>
       <button class="btn btn-out btn-sm" onclick="doPDF()">&#8595; PDF</button>
       <button class="btn btn-out btn-sm" onclick="doCSV()">&#8595; Excel/CSV</button>
+      <button class="btn btn-out btn-sm" id="btn-repetir-ano" style="display:none" onclick="openRepetirAnoModal()" title="Copiar os eventos deste ano para o próximo">&#8635; Repetir no próximo ano</button>
     </div>
   </div>
 
@@ -1324,6 +1325,37 @@ try {
     <div class="mftr">
       <button class="btn btn-out" onclick="closeDelModal()">Cancelar</button>
       <button class="btn btn-red" onclick="confirmDel()">Excluir</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: REPETIR EVENTOS NO PRÓXIMO ANO -->
+<div class="mover" id="repetir-ano-overlay">
+  <div class="modal modal-sm">
+    <div class="mhdr">
+      <h2 class="mtitle">Repetir eventos no próximo ano</h2>
+      <button class="mclose" onclick="closeRepetirAnoModal()">&#215;</button>
+    </div>
+    <div class="mbody">
+      <p style="font-size:13px;color:var(--g600);margin-bottom:12px">
+        Copia os eventos aprovados de <strong id="rep-origem"></strong> para <strong id="rep-destino"></strong>,
+        mantendo o padrão de cada um (ex.: o último sábado do mês continua no último sábado do mês).
+      </p>
+      <div class="fgrp">
+        <label>Eventos únicos</label>
+        <select id="rep-modo-unico" onchange="renderRepetirAnoPreview()">
+          <option value="semana">Manter o dia da semana (ex.: 2º domingo de março)</option>
+          <option value="data">Manter a data (ex.: 15/03)</option>
+        </select>
+      </div>
+      <div id="rep-preview" style="font-size:13px;color:var(--g600);max-height:260px;overflow:auto;border:1px solid var(--g200);border-radius:9px;padding:10px 12px;background:var(--surface2)"></div>
+      <p style="font-size:12px;color:var(--g400);margin-top:8px">
+        Eventos que já existem no ano seguinte (mesmo nome e data) não são duplicados. Eventos do Gabinete, pendentes e rejeitados não são copiados.
+      </p>
+    </div>
+    <div class="mftr">
+      <button class="btn btn-out" onclick="closeRepetirAnoModal()">Cancelar</button>
+      <button class="btn btn-navy" id="rep-confirmar" onclick="confirmRepetirAno()">Criar eventos</button>
     </div>
   </div>
 </div>
@@ -1789,6 +1821,8 @@ async function showApp(user) {
     document.getElementById('opt-reuniao-admin').style.display = '';
     document.getElementById('opt-cat-reuniao-admin').style.display = '';
   }
+  // Repetir eventos no próximo ano: quem aprova eventos (secretaria/pastor/admin)
+  document.getElementById('btn-repetir-ano').style.display = canApprove() ? '' : 'none';
 
   await Promise.all([loadEvts(), loadLiturgias(), loadDiaconal(), loadAgenda()]);
   updateNotifBadge();
@@ -2193,6 +2227,141 @@ async function confirmDel() {
   if (S.dayDate) renderDayBody();
   render();
   if (document.getElementById('tab-pastoral').style.display !== 'none') renderPastoralTab();
+}
+
+// ─── REPETIR EVENTOS NO PRÓXIMO ANO ───────────────────────────
+// Copia os eventos aprovados de um ano para o seguinte, seguindo a recorrência de cada um:
+//  weekly  → o mesmo dia da semana durante todo o ano seguinte
+//  monthly → a mesma regra da série (ex.: 2º domingo, último sábado) nos 12 meses
+//  annual  → a mesma data (dd/mm)
+//  unique  → mesma posição no mês (ex.: 3º sábado de março) ou mesma data, conforme a opção
+let _repPlano = [];
+
+function _repMesmaData(iso, ano) {
+  const m = +iso.slice(5, 7), d = +iso.slice(8, 10);
+  return fmtISO(ano, m, Math.min(d, new Date(ano, m, 0).getDate()));   // 29/02 → 28/02
+}
+function _repMesmaPosicao(iso, ano) {
+  const m = +iso.slice(5, 7);
+  const { weekday, n } = getMonthlyRecInfo(iso);
+  return (n < 5 && getNthWeekdayInMonth(ano, m, weekday, n)) || getLastWeekdayInMonth(ano, m, weekday);
+}
+
+function planejarRepeticaoAno(origem, modoUnico) {
+  const destino = origem + 1;
+  const chaveNome = n => String(n || '').trim().toLowerCase();
+  const fonte = S.events
+    .filter(e => e.date && e.date.startsWith(origem + '-') && e.status === 'aprovado' && e.cat !== 'Gabinete')
+    .sort((a, b) => a.date < b.date ? -1 : 1);
+  const existentes = new Set(S.events
+    .filter(e => e.date && e.date.startsWith(destino + '-') && e.status !== 'rejected')
+    .map(e => e.date + '|' + chaveNome(e.name)));
+  const plano = [];
+  const add = (ev, date) => {
+    if (!date || !date.startsWith(destino + '-')) return;
+    const k = date + '|' + chaveNome(ev.name);
+    if (existentes.has(k)) return;
+    existentes.add(k);
+    plano.push({ id: uid(), name: ev.name, date, start: ev.start, end: ev.end, cat: ev.cat,
+      desc: ev.desc, rec: ev.rec || 'unique', status: 'aprovado', created_by: currentUser.email });
+  };
+
+  // Séries semanais e mensais: agrupa por nome + dia da semana e gera o ano inteiro
+  const series = {};
+  fonte.forEach(ev => {
+    const rec = ev.rec || 'unique';
+    if (rec !== 'weekly' && rec !== 'monthly') return;
+    const wd = new Date(ev.date + 'T00:00:00').getDay();
+    const k = rec + '|' + chaveNome(ev.name) + '|' + wd;
+    (series[k] = series[k] || { rec, wd, evs: [] }).evs.push(ev);
+  });
+  Object.values(series).forEach(({ rec, wd, evs }) => {
+    const base = evs[0];
+    if (rec === 'weekly') {
+      const cur = new Date(destino, 0, 1);
+      while (cur.getDay() !== wd) cur.setDate(cur.getDate() + 1);
+      for (; cur.getFullYear() === destino; cur.setDate(cur.getDate() + 7))
+        add(base, fmtISO(destino, cur.getMonth() + 1, cur.getDate()));
+    } else {
+      // "último X do mês" se todas as ocorrências foram a última; senão a posição mais comum (1ª–4ª)
+      const infos = evs.map(e => getMonthlyRecInfo(e.date));
+      const ultimo = infos.every(i => i.isLast);
+      const cont = {};
+      infos.forEach(i => { if (i.n < 5) cont[i.n] = (cont[i.n] || 0) + 1; });
+      const n = +(Object.entries(cont).sort((a, b) => b[1] - a[1])[0] || [4])[0];
+      for (let mo = 1; mo <= 12; mo++)
+        add(base, ultimo ? getLastWeekdayInMonth(destino, mo, wd) : getNthWeekdayInMonth(destino, mo, wd, n));
+    }
+  });
+
+  // Anuais e únicos: um a um
+  fonte.forEach(ev => {
+    const rec = ev.rec || 'unique';
+    if (rec === 'annual') add(ev, _repMesmaData(ev.date, destino));
+    else if (rec === 'unique') add(ev, modoUnico === 'data' ? _repMesmaData(ev.date, destino) : _repMesmaPosicao(ev.date, destino));
+  });
+
+  return plano.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+}
+
+function openRepetirAnoModal() {
+  if (!canApprove()) return;
+  document.getElementById('rep-origem').textContent = S.year;
+  document.getElementById('rep-destino').textContent = S.year + 1;
+  document.getElementById('rep-modo-unico').value = 'semana';
+  renderRepetirAnoPreview();
+  document.getElementById('repetir-ano-overlay').classList.add('on');
+}
+function closeRepetirAnoModal() { document.getElementById('repetir-ano-overlay').classList.remove('on'); _repPlano = []; }
+
+function renderRepetirAnoPreview() {
+  const modo = document.getElementById('rep-modo-unico').value;
+  _repPlano = planejarRepeticaoAno(S.year, modo);
+  const box = document.getElementById('rep-preview');
+  const btn = document.getElementById('rep-confirmar');
+  btn.disabled = !_repPlano.length;
+  btn.textContent = _repPlano.length ? `Criar ${_repPlano.length} evento${_repPlano.length > 1 ? 's' : ''}` : 'Criar eventos';
+  if (!_repPlano.length) {
+    box.innerHTML = `Nada a copiar: não há eventos aprovados em ${S.year} ou todos já existem em ${S.year + 1}.`;
+    return;
+  }
+  const REC_TXT = { weekly: 'semanal', monthly: 'mensal', annual: 'anual', unique: 'único' };
+  const grupos = {};
+  _repPlano.forEach(ev => {
+    const k = ev.name + '|' + ev.rec;
+    (grupos[k] = grupos[k] || { ev, datas: [] }).datas.push(ev.date);
+  });
+  box.innerHTML = Object.values(grupos).map(({ ev, datas }) => {
+    const quando = datas.length === 1 ? fmtBR(datas[0])
+      : `${datas.length}× · de ${fmtBR(datas[0])} a ${fmtBR(datas[datas.length - 1])}`;
+    return `<div style="padding:4px 0;border-bottom:1px solid var(--g200)">
+      <strong>${escH(ev.name)}</strong> <span style="color:var(--g400)">(${REC_TXT[ev.rec] || ev.rec})</span><br>
+      <span style="font-size:12px">${quando}</span></div>`;
+  }).join('');
+}
+
+async function confirmRepetirAno() {
+  if (!canApprove() || !_repPlano.length) return;
+  const destino = S.year + 1;
+  const btn = document.getElementById('rep-confirmar');
+  btn.disabled = true; btn.textContent = 'Salvando...';
+  const plano = _repPlano;
+  const salvos = [];
+  for (let i = 0; i < plano.length; i += 500) {
+    const lote = plano.slice(i, i + 500);
+    const { error } = await DB.from('ibcj_events').insert(lote.map(evtToDb));
+    if (error) {
+      S.events.push(...salvos);
+      alert(`Erro ao salvar: ${error.message}\n${salvos.length} de ${plano.length} eventos foram criados.`);
+      closeRepetirAnoModal(); render(); return;
+    }
+    salvos.push(...lote);
+  }
+  S.events.push(...salvos);
+  closeRepetirAnoModal();
+  alert(`${salvos.length} evento${salvos.length > 1 ? 's' : ''} criado${salvos.length > 1 ? 's' : ''} em ${destino}.`);
+  S.year = destino;
+  render();
 }
 
 // ─── EXPORTAÇÕES ──────────────────────────────────────────────
