@@ -10,6 +10,7 @@ Sistema web de gestão de igrejas — originalmente só da IBCJ, agora multi-igr
 
 - **Todo o app é um único arquivo**: [gestao-ibcj.html](gestao-ibcj.html) (~6.3k linhas) — CSS no `<style>` do topo, markup no meio, JS puro (sem framework, sem build) num `<script>` a partir de ~linha 1255.
 - **Não há build, lint, testes nem package.json.** Para rodar localmente, sirva a pasta estaticamente (VS Code Live Server, porta 5501 em [.vscode/settings.json](.vscode/settings.json)) e abra `gestao-ibcj.html`.
+- **Ícone/atalho do app**: [manifest.webmanifest](manifest.webmanifest) + [icons/](icons/) (gerados a partir de [image.png](image.png); 192/512 também como `maskable`, 180 para iPhone, 32 de favicon). Ícone único para todas as igrejas.
 - **Deploy**: Vercel, estático. [vercel.json](vercel.json) reescreve `/` → `/gestao-ibcj.html`. [ads.txt](ads.txt) é do Google AdSense (o script do AdSense é carregado no HTML).
 - Dependências via CDN: `@supabase/supabase-js@2` e `@emailjs/browser@4`.
 
