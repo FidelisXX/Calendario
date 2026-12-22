@@ -30,7 +30,29 @@
     --g400:#8a97ab;--g500:#a3aebf;--g600:#c3ccd8;--g700:#d5dce6;--g800:#e8edf3;
     --red:#f87171;--red-bg:rgba(248,113,113,.15);
     --surface:#172131;--surface2:#1d2a3d;
+    /* Categorias de evento (catCores): tons claros para aparecer no fundo escuro + fundo translúcido */
+    --cat-culto:#a78bfa;--catbg-culto:rgba(167,139,250,.18);
+    --cat-ceia:#fbbf24;--catbg-ceia:rgba(251,191,36,.16);
+    --cat-reuniao:#60a5fa;--catbg-reuniao:rgba(96,165,250,.18);
+    --cat-acamp:#4ade80;--catbg-acamp:rgba(74,222,128,.16);
+    --cat-aniv:#f472b6;--catbg-aniv:rgba(244,114,182,.18);
+    --cat-ebd:#fb923c;--catbg-ebd:rgba(251,146,60,.18);
+    --cat-jovens:#22d3ee;--catbg-jovens:rgba(34,211,238,.16);
+    --cat-ensaio:#2dd4bf;--catbg-ensaio:rgba(45,212,191,.16);
+    --cat-radm:#a5b4fc;--catbg-radm:rgba(165,180,252,.18);
+    --cat-outro:#9ca3af;--catbg-outro:rgba(156,163,175,.18);
+    --cat-gab:#cbd5e1;--catbg-gab:rgba(203,213,225,.14);
   }
+  /* Calendário e cabeçalho no escuro */
+  :root[data-theme="dark"] .mcard{box-shadow:0 1px 0 rgba(255,255,255,.04),0 2px 8px rgba(0,0,0,.35);border:1px solid var(--g200)}
+  :root[data-theme="dark"] .dc:hover,:root[data-theme="dark"] .mevlist-item:hover{background:var(--g50)}
+  :root[data-theme="dark"] .mev-dia{background:var(--g50)}
+  :root[data-theme="dark"] .hmenu-pop{box-shadow:0 12px 32px rgba(0,0,0,.55)}
+  :root[data-theme="dark"] .hmenu-it:hover,:root[data-theme="dark"] .hmenu-it:focus-visible{background:var(--g50)}
+  :root[data-theme="dark"] .bday-ic{background:rgba(201,162,39,.2)}
+  :root[data-theme="dark"] .bday-chip{background:var(--g50)}
+  :root[data-theme="dark"] .bday-chip.hoje{background:var(--gold);color:#1a2744}
+  :root[data-theme="dark"] .bday-x:hover{background:var(--g50)}
   :root[data-theme="dark"] .igreja-sel option{color:var(--g800);background:var(--surface)}
   :root[data-theme="dark"] .sucmsg{color:#4ade80}
   :root[data-theme="dark"] .fgrp input:focus,:root[data-theme="dark"] .fgrp select:focus,:root[data-theme="dark"] .fgrp textarea:focus{box-shadow:0 0 0 3px rgba(147,180,234,.2)}
@@ -1444,19 +1466,26 @@ try {
 
 <script>
 // ─── CONSTANTES ───────────────────────────────────────────────
+// k = chave das variáveis --cat-<k> / --catbg-<k>, que o modo escuro redefine (bloco do tema no CSS)
 const CATS = {
-  'Culto':              {c:'#7c3aed',bg:'#ede9fe'},
-  'Celebração da Ceia': {c:'#b45309',bg:'#fef3c7'},
-  'Reunião':            {c:'#1d4ed8',bg:'#dbeafe'},
-  'Acampamento':        {c:'#15803d',bg:'#dcfce7'},
-  'Aniversário':        {c:'#be185d',bg:'#fce7f3'},
-  'EBD':                 {c:'#c2410c',bg:'#ffedd5'},
-  'Jovens':             {c:'#0e7490',bg:'#cffafe'},
-  'Ensaio':             {c:'#065f46',bg:'#d1fae5'},
-  'Reunião Administrativa': {c:'#1e3a5f',bg:'#e0e7ff'},
-  'Outro':              {c:'#4b5563',bg:'#f3f4f6'},
-  'Gabinete':           {c:'#374151',bg:'#f9fafb'},
+  'Culto':              {k:'culto',   c:'#7c3aed',bg:'#ede9fe'},
+  'Celebração da Ceia': {k:'ceia',    c:'#b45309',bg:'#fef3c7'},
+  'Reunião':            {k:'reuniao', c:'#1d4ed8',bg:'#dbeafe'},
+  'Acampamento':        {k:'acamp',   c:'#15803d',bg:'#dcfce7'},
+  'Aniversário':        {k:'aniv',    c:'#be185d',bg:'#fce7f3'},
+  'EBD':                {k:'ebd',     c:'#c2410c',bg:'#ffedd5'},
+  'Jovens':             {k:'jovens',  c:'#0e7490',bg:'#cffafe'},
+  'Ensaio':             {k:'ensaio',  c:'#065f46',bg:'#d1fae5'},
+  'Reunião Administrativa': {k:'radm', c:'#1e3a5f',bg:'#e0e7ff'},
+  'Outro':              {k:'outro',   c:'#4b5563',bg:'#f3f4f6'},
+  'Gabinete':           {k:'gab',     c:'#374151',bg:'#f9fafb'},
 };
+// Cores da categoria para usar em style="...": variável CSS com a cor clara de reserva,
+// assim a troca de tema vale na hora, sem redesenhar a tela
+function catCores(nome) {
+  const cat = CATS[nome] || CATS['Outro'];
+  return { c: `var(--cat-${cat.k},${cat.c})`, bg: `var(--catbg-${cat.k},${cat.bg})` };
+}
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
                'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 const MESESC = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
@@ -2056,7 +2085,7 @@ function renderGrid() {
       const dots = el('span','ddots');
       evs.slice(0,3).forEach(ev => {
         const dot = el('span','dot');
-        dot.style.background = (CATS[ev.cat]||CATS['Outro']).c;
+        dot.style.background = catCores(ev.cat).c;
         dots.append(dot);
       });
       if (evs.length > 3) { const m2 = el('span','dot-mais'); m2.textContent = '+'; dots.append(m2); }
@@ -2088,7 +2117,7 @@ function blocosEventosMes(mEvs, card) {
     const it = el('div','mevlist-item');
     it.title = ev.name + (ev.start ? ' · ' + ev.start : '');
     const dia = el('span','mev-dia'); dia.textContent = String(parseInt(ev.date.split('-')[2])).padStart(2,'0');
-    const dot = el('span','mevlist-dot'); dot.style.background = (CATS[ev.cat]||CATS['Outro']).c;
+    const dot = el('span','mevlist-dot'); dot.style.background = catCores(ev.cat).c;
     const txt = el('span','mevlist-txt'); txt.textContent = ev.name;
     it.append(dia, dot, txt);
     if (ev.start) { const h = el('span','mev-hora'); h.textContent = ev.start; it.append(h); }
@@ -2140,10 +2169,10 @@ function blocosEventosMes(mEvs, card) {
 function renderLegend() {
   const leg = document.getElementById('legend');
   leg.innerHTML = '';
-  Object.entries(CATS).forEach(([name,{c}]) => {
+  Object.keys(CATS).forEach(name => {
     if (name === 'Gabinete' && !canSeeGabinete()) return;
     const it = el('div','leg-item');
-    const d2 = el('div','leg-dot'); d2.style.background = c;
+    const d2 = el('div','leg-dot'); d2.style.background = catCores(name).c;
     const sp = el('span',''); sp.textContent = name;
     it.append(d2, sp); leg.append(it);
   });
@@ -2166,7 +2195,7 @@ function renderList() {
     const tit = el('div','lmtitle'); tit.textContent = MESES[+mi]; grp.append(tit);
     mes.forEach(ev => {
       const day = parseInt(ev.date.split('-')[2]);
-      const cat = CATS[ev.cat]||CATS['Outro'];
+      const cat = catCores(ev.cat);
       const it = el('div','litem');
       it.onclick = () => openDayModal(ev.date);
       const ld = el('div','ldate');
@@ -2384,7 +2413,7 @@ function renderDayBody() {
   }
   body.innerHTML = '';
   evs.forEach(ev => {
-    const cat = CATS[ev.cat]||CATS['Outro'];
+    const cat = catCores(ev.cat);
     const isPending = ev.status === 'pendente';
     const isRejected = ev.status === 'rejected';
     const dv = el('div','dev');
@@ -3515,7 +3544,7 @@ function renderPastoralTab() {
   list.innerHTML = Object.values(groups).map(g => `
     <div class="past-group-label">${g.label}</div>
     ${g.evts.map(ev => {
-      const cat = CATS[ev.cat] || CATS['Outro'];
+      const cat = catCores(ev.cat);
       const timeStr = ev.start ? ev.start+(ev.end?' – '+ev.end:'') : '';
       const safeName = ev.name.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
       return `
@@ -3732,7 +3761,7 @@ async function renderDashboard() {
     html += '<p style="color:var(--g400);font-size:13px;text-align:center;padding:16px 0">Nenhum evento futuro.</p>';
   } else {
     html += proximos.map(ev => {
-      const cat = CATS[ev.cat]||CATS['Outro'];
+      const cat = catCores(ev.cat);
       return '<div class="dash-next-item">'
         + '<div class="dash-next-date">'+fmtDateBR(ev.date)+'</div>'
         + '<div><div class="dash-next-name">'+escH(ev.name)+'</div>'
@@ -3752,7 +3781,7 @@ async function renderDashboard() {
     html += '<p style="color:var(--g400);font-size:13px;text-align:center;padding:16px 0">Sem dados.</p>';
   } else {
     html += sortedCats.map(([cat,cnt]) => {
-      const c = CATS[cat]||CATS['Outro'];
+      const c = catCores(cat);
       const pct = Math.round((cnt/maxCat)*100);
       return '<div class="dash-bar-row">'
         + '<div class="dash-bar-label" title="'+escH(cat)+'">'+escH(cat)+'</div>'
@@ -6079,7 +6108,7 @@ function renderCultosList() {
   }
 
   cont.innerHTML = evts.map(ev => {
-    const cat = CATS[ev.cat]||CATS['Outro'];
+    const cat = catCores(ev.cat);
     const hasRep = reportedIds.has(ev.id);
     return '<div class="culto-card">'
       + '<div class="culto-card-info">'
